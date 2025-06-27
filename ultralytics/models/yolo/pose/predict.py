@@ -1,5 +1,8 @@
 # Ultralytics 🚀 AGPL-3.0 License - https://ultralytics.com/license
 
+import torch
+
+from ultralytics.engine.results import Results
 from ultralytics.models.yolo.detect.predict import DetectionPredictor
 from ultralytics.utils import DEFAULT_CFG, LOGGER, ops
 
@@ -61,7 +64,7 @@ class PosePredictor(DetectionPredictor):
         result object.
 
         Args:
-            pred (torch.Tensor): The predicted bounding boxes, scores, and keypoints with shape (N, 6+K*D) where N is
+            pred (torch.Tensor): The predicted bounding boxes, scores, and keypoints with shape (N, 6+1+K*D) where N is
                 the number of detections, K is the number of keypoints, and D is the keypoint dimension.
             img (torch.Tensor): The processed input image tensor with shape (B, C, H, W).
             orig_img (np.ndarray): The original unprocessed image as a numpy array.
@@ -70,11 +73,12 @@ class PosePredictor(DetectionPredictor):
         Returns:
             (Results): The result object containing the original image, image path, class names, bounding boxes, and
                 keypoints.
-        """
-        result = super().construct_result(pred, img, orig_img, img_path)
+        """    
+        rboxes = ops.regularize_rboxes(torch.cat([pred[:, :4], pred[:, 6:7]], dim=-1))
+        rboxes[:, :4] = ops.scale_boxes(img.shape[2:], rboxes[:, :4], orig_img.shape, xywh=True)
+        obb = torch.cat([rboxes, pred[:, 4:6]], dim=-1)
         # Extract keypoints from prediction and reshape according to model's keypoint shape
-        pred_kpts = pred[:, 6:].view(len(pred), *self.model.kpt_shape)
+        pred_kpts = pred[:, 7:].view(len(pred), *self.model.kpt_shape)
         # Scale keypoints coordinates to match the original image dimensions
         pred_kpts = ops.scale_coords(img.shape[2:], pred_kpts, orig_img.shape)
-        result.update(keypoints=pred_kpts)
-        return result
+        return Results(orig_img, path=img_path, names=self.model.names, obb=obb, keypoints=pred_kpts)
