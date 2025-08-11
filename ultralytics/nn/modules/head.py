@@ -356,33 +356,46 @@ class Pose(Detect):
         >>> outputs = pose(x)
     """
 
-    def __init__(self, nc: int = 80, kpt_shape: Tuple = (17, 3), ch: Tuple = ()):
+    def __init__(self, nc: int = 80, ne: int = 1, kpt_shape: Tuple = (17, 3), ch: Tuple = ()):
         """
         Initialize YOLO network with default parameters and Convolutional Layers.
 
         Args:
             nc (int): Number of classes.
+            ne (int): Number of extra parameters.
             kpt_shape (tuple): Number of keypoints, number of dims (2 for x,y or 3 for x,y,visible).
             ch (tuple): Tuple of channel sizes from backbone feature maps.
         """
         super().__init__(nc, ch)
+        self.ne = ne  # number of extra parameters (orientation)
         self.kpt_shape = kpt_shape  # number of keypoints, number of dims (2 for x,y or 3 for x,y,visible)
         self.nk = kpt_shape[0] * kpt_shape[1]  # number of keypoints total
 
-        c4 = max(ch[0] // 4, self.nk)
-        self.cv4 = nn.ModuleList(nn.Sequential(Conv(x, c4, 3), Conv(c4, c4, 3), nn.Conv2d(c4, self.nk, 1)) for x in ch)
+        c4 = max(ch[0] // 4, (self.ne + self.nk))
+        self.cv4 = nn.ModuleList(nn.Sequential(Conv(x, c4, 3), Conv(c4, c4, 3), nn.Conv2d(c4, (self.ne + self.nk), 1)) for x in ch)
 
     def forward(self, x: List[torch.Tensor]) -> Union[torch.Tensor, Tuple]:
         """Perform forward pass through YOLO model and return predictions."""
         bs = x[0].shape[0]  # batch size
-        kpt = torch.cat([self.cv4[i](x[i]).view(bs, self.nk, -1) for i in range(self.nl)], -1)  # (bs, 17*3, h*w)
+        angle_kpt = torch.cat([self.cv4[i](x[i]).view(bs, (self.ne + self.nk), -1) for i in range(self.nl)], -1)  # (bs, 1 + 17*3, h*w)
+        angle = angle_kpt[:, 0:1, :]     # (bs, 1, h*w)
+        kpt  = angle_kpt[:, 1:, :]       # (bs, 17*3, h*w)
+        # NOTE: set `angle` as an attribute so that `decode_bboxes` could use it.
+        angle = (angle.sigmoid() - 0.25) * math.pi  # [-pi/4, 3pi/4]
+        # angle = angle.sigmoid() * math.pi / 2  # [0, pi/2]
+        if not self.training:
+            self.angle = angle
         x = Detect.forward(self, x)
         if self.training:
-            return x, kpt
+            return x, angle, kpt
         pred_kpt = self.kpts_decode(bs, kpt)
         if self.export and self.format == "imx":
             return (*x, pred_kpt.permute(0, 2, 1))
-        return torch.cat([x, pred_kpt], 1) if self.export else (torch.cat([x[0], pred_kpt], 1), (x[1], kpt))
+        return torch.cat([x, angle, pred_kpt], 1) if self.export else (torch.cat([x[0], angle, pred_kpt], 1), (x[1], angle, kpt))
+
+    def decode_bboxes(self, bboxes: torch.Tensor, anchors: torch.Tensor) -> torch.Tensor:
+        """Decode rotated bounding boxes."""
+        return dist2rbox(bboxes, self.angle, anchors, dim=1)
 
     def kpts_decode(self, bs: int, kpts: torch.Tensor) -> torch.Tensor:
         """Decode keypoints from predictions."""
