@@ -1,10 +1,6 @@
 # Ultralytics 🚀 AGPL-3.0 License - https://ultralytics.com/license
 
-<<<<<<< Updated upstream
-__version__ = "8.3.159"
-=======
 __version__ = "8.3.177+lightspeed"
->>>>>>> Stashed changes
 
 import os
 
