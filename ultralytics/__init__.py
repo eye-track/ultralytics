@@ -1,6 +1,6 @@
 # Ultralytics 🚀 AGPL-3.0 License - https://ultralytics.com/license
 
-__version__ = "lightspeed-8.3.159"
+__version__ = "8.3.177+lightspeed"
 
 import os
 
